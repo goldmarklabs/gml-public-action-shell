@@ -1,0 +1,40 @@
+name: "GoldMarkLabs AI & PQC Readiness Audit"
+description: "Thin GitHub Action wrapper submitting a public URL to radar.goldmarklabs.com/v1/audit/sarif for SARIF v2.1.0 output."
+author: "GoldMarkLabs"
+inputs:
+  target_url: { description: "Public HTTPS URL to audit.", required: true }
+  check_mcp: { description: "Probe POST /mcp ('true' or 'false').", default: "true" }
+  fail_under: { description: "Minimum passing score (0-100).", default: "70" }
+  sarif_file: { description: "Output path for SARIF v2.1.0.", default: "gml-audit.sarif" }
+outputs:
+  score: { description: "Audit score (0-100).", value: "${{ steps.run_audit.outputs.score }}" }
+  grade: { description: "Audit letter grade (A-F).", value: "${{ steps.run_audit.outputs.grade }}" }
+  sarif_file: { description: "SARIF output path.", value: "${{ steps.run_audit.outputs.sarif_file }}" }
+runs:
+  using: "composite"
+  steps:
+    - id: run_audit
+      shell: bash
+      env:
+        GML_TARGET: ${{ inputs.target_url }}
+        GML_MCP: ${{ inputs.check_mcp }}
+        GML_MIN: ${{ inputs.fail_under }}
+        GML_SARIF: ${{ inputs.sarif_file }}
+      run: |
+        python3 - << 'PY'
+        import json, os, subprocess, sys
+        from pathlib import Path
+        body = json.dumps({"target_url": os.environ["GML_TARGET"].strip(), "check_mcp": os.environ["GML_MCP"].strip().lower() in ("1", "true", "yes")})
+        p = subprocess.run(["curl", "-sS", "-m", "30", "-w", "\n%{http_code}", "-X", "POST", "https://radar.goldmarklabs.com/v1/audit/sarif", "-H", "Content-Type: application/json", "--data-binary", body], capture_output=True, text=True)
+        raw, _, code = p.stdout.rpartition("\n")
+        if p.returncode != 0 or code != "200":
+            print(f"Audit failed (HTTP {code}): {raw or p.stderr}", file=sys.stderr); sys.exit(1)
+        d = json.loads(raw); rep = d["report"]; out = Path(os.environ["GML_SARIF"].strip() or "gml-audit.sarif")
+        out.parent.mkdir(parents=True, exist_ok=True); out.write_text(json.dumps(d["sarif"], indent=2) + "\n", encoding="utf-8")
+        print(d["markdown"])
+        if os.environ.get("GITHUB_STEP_SUMMARY"):
+            open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8").write(d["markdown"] + "\n")
+        if os.environ.get("GITHUB_OUTPUT"):
+            open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8").write(f"score={rep['score']}\ngrade={rep['grade']}\nsarif_file={out}\n")
+        sys.exit(0 if int(rep["score"]) >= int(os.environ["GML_MIN"]) else 1)
+        PY
