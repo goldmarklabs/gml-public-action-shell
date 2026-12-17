@@ -23,7 +23,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: goldmarklabs/gml-public-action-shell@v0.1.0
         with:
-          target_url: [https://example.com](https://example.com)
+          target_url: https://example.com
           check_mcp: "true"
           fail_under: "70"
           sarif_file: gml-audit.sarif
